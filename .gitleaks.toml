@@ -1,0 +1,18 @@
+# Gitleaks config: default rules plus a rule for Wilma-style credentials files.
+title = "wilma-ha gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "wilma-json-password"
+description = "Password in a JSON credentials file"
+regex = '''(?i)"password"\s*:\s*"[^"\s]{4,}"'''
+keywords = ["password"]
+
+[rules.allowlist]
+regexes = ['''(?i)"password"\s*:\s*"(CHANGE-ME|yourpassword|Password|Salasana)"''']
+
+[allowlist]
+description = "Placeholder template only"
+paths = ['''tools/accounts\.example\.json''']
