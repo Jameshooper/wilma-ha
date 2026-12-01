@@ -140,3 +140,46 @@
             {% set ns.lines = ['No upcoming exams.'] %}
           {% endif %}
           {{ ns.lines | join('\n') }}
+
+# ── New homework notification ──────────────────────────────────────────────────
+# Fires when a homework entry appears that was not there on the previous poll.
+# Event data: child, date, subject, course_code, text, teacher.
+- alias: "Wilma - New homework notification"
+  description: "Send a Telegram message when new homework appears in Wilma"
+  trigger:
+    - platform: event
+      event_type: wilma_new_homework
+  action:
+    - action: notify.send_message
+      target:
+        entity_id: YOUR_TELEGRAM_NOTIFY_SERVICE
+      data:
+        message: |-
+          📚 New homework: {{ trigger.event.data.child }}
+          {{ trigger.event.data.subject }} ({{ trigger.event.data.date }})
+          {{ trigger.event.data.text }}
+
+# ── Evening homework reminder ──────────────────────────────────────────────────
+# The homework sensor's attributes hold the list; replace the entity ID.
+- alias: "Wilma - Evening homework reminder"
+  description: "Remind about homework due for tomorrow's lessons at 18:00 on school days"
+  trigger:
+    - platform: time
+      at: "18:00:00"
+  condition:
+    - condition: template
+      value_template: >-
+        {{ (state_attr('sensor.wilma_CHILD_NAME_homework', 'items') or [])
+           | selectattr('date', 'eq', (now().date() + timedelta(days=1)).isoformat())
+           | list | count > 0 }}
+  action:
+    - action: notify.send_message
+      target:
+        entity_id: YOUR_TELEGRAM_NOTIFY_SERVICE
+      data:
+        message: |-
+          Homework for tomorrow:
+          {% for h in state_attr('sensor.wilma_CHILD_NAME_homework', 'items')
+               if h.date == (now().date() + timedelta(days=1)).isoformat() %}
+          • {{ h.subject }}: {{ h.text }}
+          {% endfor %}

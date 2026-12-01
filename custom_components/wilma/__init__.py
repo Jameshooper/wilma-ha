@@ -19,9 +19,10 @@ HOW IT WORKS
         Each config entry gets its own coordinator stored here. Using
         entry.entry_id as the key supports multiple Wilma accounts.
 
-    scan_interval precedence
+    option precedence
         entry.options takes precedence over entry.data so that options-
-        flow changes override the value set at creation time.
+        flow changes override the value set at creation time. This also
+        applies to the selected children.
 """
 
 from homeassistant.config_entries import ConfigEntry
@@ -33,6 +34,8 @@ from .const import (
     CONF_USERNAME,
     CONF_PASSWORD,
     CONF_CHILDREN,
+    CONF_SELECTED_CHILDREN,
+    CONF_TOTP_SECRET,
     CONF_SCAN_INTERVAL,
     CONF_SENDER_FILTERS,
     CONF_MESSAGE_LIMIT,
@@ -41,7 +44,7 @@ from .const import (
 )
 from .coordinator import WilmaCoordinator
 
-PLATFORMS = ["sensor"]
+PLATFORMS = ["sensor", "calendar"]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -51,15 +54,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     raw_filters = _opt(CONF_SENDER_FILTERS, "")
     sender_filters = [p.strip() for p in raw_filters.split(",") if p.strip()]
 
+    # Every child on the account is stored in entry.data; only the selected
+    # ones get entities. No selection stored (older entries) means all.
+    selected = _opt(CONF_SELECTED_CHILDREN, None)
+    children = [
+        c for c in entry.data[CONF_CHILDREN]
+        if selected is None or c["id"] in selected
+    ]
+
     coordinator = WilmaCoordinator(
         hass,
         base_url=entry.data[CONF_BASE_URL],
         username=entry.data[CONF_USERNAME],
         password=entry.data[CONF_PASSWORD],
-        children=entry.data[CONF_CHILDREN],
+        children=children,
         scan_interval=_opt(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
         sender_filters=sender_filters,
         message_limit=_opt(CONF_MESSAGE_LIMIT, DEFAULT_MESSAGE_LIMIT),
+        totp_secret=entry.data.get(CONF_TOTP_SECRET),
     )
 
     await coordinator.async_config_entry_first_refresh()
