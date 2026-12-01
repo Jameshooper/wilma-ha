@@ -9,12 +9,29 @@
           "username": "Username (email)",
           "password": "Password"
         }
+      },
+      "mfa": {
+        "title": "Two-factor authentication",
+        "description": "This Wilma account uses two-factor authentication. Paste the TOTP secret (the base32 key, or the otpauth:// link) from your authenticator setup. A one-time code is not enough, because Home Assistant logs in again on every update.",
+        "data": {
+          "totp_secret": "TOTP secret or otpauth:// link"
+        }
+      },
+      "students": {
+        "title": "Choose students",
+        "description": "Select which children get sensors and a timetable calendar.",
+        "data": {
+          "selected_children": "Students"
+        }
       }
     },
     "error": {
       "cannot_connect": "Unable to connect to Wilma. Check the URL and try again.",
       "invalid_auth": "Login failed. Check your username and password.",
+      "account_in_use": "Wilma allows one active login per account and this one is in use elsewhere (browser or phone app). Log out there and try again, or use a separate Wilma login for Home Assistant.",
+      "invalid_totp": "Two-factor login failed. Check the TOTP secret.",
       "no_children": "Login succeeded but no children were found on this account.",
+      "no_students_selected": "Select at least one student.",
       "unknown": "Unexpected error. Check the Home Assistant logs."
     },
     "abort": {
@@ -28,9 +45,13 @@
         "data": {
           "scan_interval": "Poll interval (seconds)",
           "sender_filters": "Message sender filters (comma-separated, e.g. *smith*, *jane*) — leave blank for all",
-          "message_limit": "Max messages to fetch per child per poll"
+          "message_limit": "Max messages to fetch per child per poll",
+          "selected_children": "Students"
         }
       }
+    },
+    "error": {
+      "no_students_selected": "Select at least one student."
     }
   }
 }

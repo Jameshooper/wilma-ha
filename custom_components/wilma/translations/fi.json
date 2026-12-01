@@ -1,0 +1,57 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Yhdistä Wilmaan",
+        "description": "Anna koulusi Wilma-osoite ja kirjautumistunnukset.",
+        "data": {
+          "base_url": "Wilma-osoite (esim. https://koulusi.inschool.fi)",
+          "username": "Käyttäjätunnus (sähköposti)",
+          "password": "Salasana"
+        }
+      },
+      "mfa": {
+        "title": "Kaksivaiheinen tunnistautuminen",
+        "description": "Tällä Wilma-tunnuksella on käytössä kaksivaiheinen tunnistautuminen. Liitä TOTP-avain (base32-avain tai otpauth://-linkki) tunnistautumissovelluksen asetuksista. Kertakäyttökoodi ei riitä, koska Home Assistant kirjautuu uudelleen jokaisella päivityksellä.",
+        "data": {
+          "totp_secret": "TOTP-avain tai otpauth://-linkki"
+        }
+      },
+      "students": {
+        "title": "Valitse oppilaat",
+        "description": "Valitse, mille lapsille luodaan anturit ja lukujärjestyskalenteri.",
+        "data": {
+          "selected_children": "Oppilaat"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Wilmaan ei saada yhteyttä. Tarkista osoite ja yritä uudelleen.",
+      "invalid_auth": "Kirjautuminen epäonnistui. Tarkista käyttäjätunnus ja salasana.",
+      "account_in_use": "Wilma sallii vain yhden aktiivisen kirjautumisen tunnusta kohden, ja tämä tunnus on käytössä muualla (selain tai puhelinsovellus). Kirjaudu ulos sieltä ja yritä uudelleen, tai käytä Home Assistantille erillistä Wilma-tunnusta.",
+      "invalid_totp": "Kaksivaiheinen kirjautuminen epäonnistui. Tarkista TOTP-avain.",
+      "no_children": "Kirjautuminen onnistui, mutta tililtä ei löytynyt lapsia.",
+      "no_students_selected": "Valitse vähintään yksi oppilas.",
+      "unknown": "Odottamaton virhe. Katso Home Assistantin lokit."
+    },
+    "abort": {
+      "already_configured": "Tämä Wilma-tili (osoite ja käyttäjätunnus) on jo määritetty."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Wilman asetukset",
+        "data": {
+          "scan_interval": "Päivitysväli (sekuntia)",
+          "sender_filters": "Viestien lähettäjäsuodattimet (pilkuilla erotettuna, esim. *virtanen*) — jätä tyhjäksi kaikille",
+          "message_limit": "Haettavien viestien enimmäismäärä lasta kohden",
+          "selected_children": "Oppilaat"
+        }
+      }
+    },
+    "error": {
+      "no_students_selected": "Valitse vähintään yksi oppilas."
+    }
+  }
+}

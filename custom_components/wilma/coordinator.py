@@ -2,75 +2,78 @@
 coordinator.py — DataUpdateCoordinator for the Wilma integration
 ================================================================
 PURPOSE
-    The coordinator is the single source of truth for exam and message data.
-    It owns the polling loop, calls the Wilma HTTP client, detects new exams
-    and messages, and makes the data available to all sensor entities. Only
-    one login + HTTP round-trip per data type happens per poll cycle regardless
-    of how many sensors exist.
+    The coordinator is the single source of truth for all Wilma data. It
+    owns the polling loop, calls the Wilma HTTP client, detects new exams,
+    messages and homework, and makes the data available to every entity.
+    One login per poll serves every child.
 
 HOW IT WORKS (HA concepts)
     DataUpdateCoordinator (HA base class)
-        A helper HA provides for the "poll once, share with many" pattern.
-        It manages the update_interval timer and calls _async_update_data()
-        on schedule. All entities that subscribe to the coordinator are
-        automatically refreshed when new data arrives.
-
-    _async_update_data()
-        The method HA calls on each poll. It must return the new data dict
-        or raise UpdateFailed (which HA turns into a sensor "unavailable"
-        state with a log entry). After the executor job returns we fire
-        events safely from the async context.
+        Manages the update_interval timer and calls _async_update_data().
+        All entities subscribed to the coordinator refresh when it returns.
 
     async_add_executor_job()
-        The requests library is blocking (synchronous). HA runs on an
-        asyncio event loop, so blocking calls must be run in a thread pool
-        via async_add_executor_job. This keeps the event loop free while
-        the HTTP calls are in flight.
+        The requests library is blocking, so the fetch runs in a thread
+        pool to keep HA's event loop free.
 
     hass.bus.async_fire()
-        Fires a named event onto the HA event bus. Any automation with a
-        matching event trigger will be woken up. We fire "wilma_new_exam"
-        and "wilma_new_message" with the full data dict as event data so
-        automations can use the details directly in templates.
+        Fires "wilma_new_exam", "wilma_new_message" and "wilma_new_homework"
+        with the item as event data, for use as automation triggers.
 
-    New-exam detection
-        Each exam is fingerprinted as "date_iso|topic|subject". On the
-        first poll _known_exams is empty so no events fire (avoids a
-        flood of notifications on startup). From the second poll onward,
-        any key not seen previously triggers an event.
+    New-item detection
+        Each exam/homework item is fingerprinted; message IDs are the
+        cursor for messages. The first poll only records what exists, so
+        nothing fires at startup. Later polls fire for unseen items.
 
-    New-message detection
-        Message IDs are incremental, so they serve as a reliable cursor.
-        _known_message_ids tracks the set of IDs seen in the previous poll
-        per child. First poll populates silently; subsequent polls fire an
-        event for each new ID.
+    Keeping data on failure
+        If a poll fails (Wilma down, account in use elsewhere, ...) and we
+        already have data, the previous data is returned unchanged and the
+        error is kept in `last_error`. Entities show it as the
+        `wilma_login_error` attribute, so dashboards never go blank. Only
+        a failed *first* poll raises UpdateFailed.
+
+        Grades, schedule, homework, attendance and news are "optional":
+        if one of them fails (a Wilma page changed, say) the rest still
+        update, that section keeps its previous data and a warning is
+        logged. Exams and messages are required, as before.
 
     Message filtering
         sender_filters is a list of glob patterns (e.g. ['*smith*']).
         All metadata is fetched in one JSON call, filtered client-side,
         and bodies are fetched only for the top message_limit matches.
-        An empty sender_filters list passes all senders through.
+        An empty list passes all senders through.
 
     Data structure
         coordinator.data[child_name] = {
-            "exams":    [...],   # list of exam dicts
-            "messages": [...],   # list of message dicts (with body)
+            "exams":      [...],  # upcoming exams
+            "messages":   [...],  # messages (with body)
+            "homework":   [...],  # recent homework
+            "grades":     [...],  # graded exams, newest first
+            "schedule":   [...],  # lessons with ISO dates
+            "attendance": [...],  # lesson notes (merkinnät)
+            "news":       [...],  # school bulletins
         }
-
-    update_interval
-        How often the coordinator polls Wilma. Configured via scan_interval
-        in the options flow (default: 4 hours). HA manages the timer.
 """
 
 import fnmatch
 import logging
 from datetime import timedelta
+from typing import Any, Callable
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .client import WilmaClient
-from .const import DOMAIN, EVENT_NEW_EXAM, EVENT_NEW_MESSAGE
+from .const import (
+    ATTENDANCE_LOOKBACK_DAYS,
+    DOMAIN,
+    EVENT_NEW_EXAM,
+    EVENT_NEW_HOMEWORK,
+    EVENT_NEW_MESSAGE,
+    GRADES_LIMIT,
+    HOMEWORK_LOOKBACK_DAYS,
+    NEWS_LIMIT,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,6 +84,14 @@ def _sender_matches(sender: str, patterns: list[str]) -> bool:
         return True
     sender_lower = sender.lower()
     return any(fnmatch.fnmatch(sender_lower, pat.lower()) for pat in patterns)
+
+
+def _exam_key(exam: dict) -> str:
+    return f"{exam.get('date_iso')}|{exam.get('topic')}|{exam.get('subject')}"
+
+
+def _homework_key(hw: dict) -> str:
+    return f"{hw.get('date')}|{hw.get('subject')}|{hw.get('text')}"
 
 
 class WilmaCoordinator(DataUpdateCoordinator):
@@ -94,6 +105,7 @@ class WilmaCoordinator(DataUpdateCoordinator):
         scan_interval: int,
         sender_filters: list[str],
         message_limit: int,
+        totp_secret: str | None = None,
     ) -> None:
         super().__init__(
             hass,
@@ -101,53 +113,70 @@ class WilmaCoordinator(DataUpdateCoordinator):
             name=DOMAIN,
             update_interval=timedelta(seconds=scan_interval),
         )
-        self.client = WilmaClient(base_url, username, password)
+        self.client = WilmaClient(base_url, username, password, totp_secret)
         self.children = children
         self.sender_filters = sender_filters
         self.message_limit = message_limit
+        self.last_error: str | None = None
         self._known_exams: dict[str, set] = {}
+        self._known_homework: dict[str, set] = {}
         self._known_message_ids: dict[str, set] = {}
 
     async def _async_update_data(self) -> dict:
         try:
-            data, new_exam_events, new_message_events = await self.hass.async_add_executor_job(
-                self._fetch_all
+            data, exam_events, message_events, homework_events = (
+                await self.hass.async_add_executor_job(self._fetch_all)
             )
         except Exception as err:
+            if self.data is not None:
+                self.last_error = str(err)
+                _LOGGER.warning(
+                    "Wilma refresh failed, keeping previous data: %s", err
+                )
+                return self.data
             raise UpdateFailed(f"Error fetching Wilma data: {err}") from err
 
-        for event_data in new_exam_events:
+        self.last_error = None
+        for event_data in exam_events:
             self.hass.bus.async_fire(EVENT_NEW_EXAM, event_data)
-        for event_data in new_message_events:
+        for event_data in message_events:
             self.hass.bus.async_fire(EVENT_NEW_MESSAGE, event_data)
+        for event_data in homework_events:
+            self.hass.bus.async_fire(EVENT_NEW_HOMEWORK, event_data)
 
         return data
 
-    def _fetch_all(self) -> tuple[dict, list[dict], list[dict]]:
+    def _optional(self, previous: dict, key: str, label: str, fetch: Callable[[], Any], default: Any) -> Any:
+        """Run an optional fetch; on failure keep the previous value."""
+        try:
+            return fetch()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Wilma %s fetch failed, keeping previous data: %s", label, err)
+            return previous.get(key, default)
+
+    def _fetch_all(self) -> tuple[dict, list[dict], list[dict], list[dict]]:
         self.client.login()
 
         result = {}
-        new_exam_events = []
-        new_message_events = []
+        exam_events: list[dict] = []
+        message_events: list[dict] = []
+        homework_events: list[dict] = []
 
         for child in self.children:
             name = child["name"]
             child_id = child["id"]
+            previous = (self.data or {}).get(name, {})
 
             # ── Exams ────────────────────────────────────────────────────────
             exams = self.client.get_exams(child_id)
 
-            current_keys = {
-                f"{e.get('date_iso')}|{e.get('topic')}|{e.get('subject')}"
-                for e in exams
-            }
+            current_keys = {_exam_key(e) for e in exams}
             known_keys = self._known_exams.get(name)
             if known_keys is not None:
                 new_keys = current_keys - known_keys
                 for exam in exams:
-                    key = f"{exam.get('date_iso')}|{exam.get('topic')}|{exam.get('subject')}"
-                    if key in new_keys:
-                        new_exam_events.append({"child": name, **exam})
+                    if _exam_key(exam) in new_keys:
+                        exam_events.append({"child": name, **exam})
             self._known_exams[name] = current_keys
 
             # ── Messages ─────────────────────────────────────────────────────
@@ -168,9 +197,53 @@ class WilmaCoordinator(DataUpdateCoordinator):
             if known_ids is not None:
                 for msg in matched:
                     if msg["id"] not in known_ids:
-                        new_message_events.append({"child": name, **msg})
+                        message_events.append({"child": name, **msg})
             self._known_message_ids[name] = {m["id"] for m in matched}
 
-            result[name] = {"exams": exams, "messages": matched}
+            # ── Overview: schedule, homework, grades (one request) ───────────
+            overview = self._optional(
+                previous, "_overview", "overview",
+                lambda: self.client.get_overview(child_id), None,
+            )
+            if overview is not None:
+                schedule = WilmaClient.schedule_events(overview)
+                homework = WilmaClient.homework_entries(overview, HOMEWORK_LOOKBACK_DAYS)
+                grades = WilmaClient.grade_entries(overview)[:GRADES_LIMIT]
+            else:
+                schedule = previous.get("schedule", [])
+                homework = previous.get("homework", [])
+                grades = previous.get("grades", [])
 
-        return result, new_exam_events, new_message_events
+            hw_keys = {_homework_key(h) for h in homework}
+            known_hw = self._known_homework.get(name)
+            if overview is not None:
+                if known_hw is not None:
+                    for hw in homework:
+                        if _homework_key(hw) not in known_hw:
+                            homework_events.append({"child": name, **hw})
+                self._known_homework[name] = hw_keys
+
+            # ── Attendance notes and news ────────────────────────────────────
+            attendance = self._optional(
+                previous, "attendance", "attendance",
+                lambda: self.client.get_attendance(child_id, ATTENDANCE_LOOKBACK_DAYS), [],
+            )
+            news = self._optional(
+                previous, "news", "news",
+                lambda: self.client.get_news(child_id, NEWS_LIMIT), [],
+            )
+
+            result[name] = {
+                "exams": exams,
+                "messages": matched,
+                "homework": homework,
+                "grades": grades,
+                "schedule": schedule,
+                "attendance": attendance,
+                "news": news,
+                # Kept only so a failed overview fetch can fall back to the
+                # last good one; sensors do not read it.
+                "_overview": overview,
+            }
+
+        return result, exam_events, message_events, homework_events
