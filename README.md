@@ -104,3 +104,43 @@ This is an unofficial, personal open-source project and is not affiliated with, 
 ```bash
 python tools/wilma_client.py
 ```
+
+## MCP server (ask Claude about exams and messages)
+
+`tools/wilma_mcp.py` is a standalone [MCP](https://modelcontextprotocol.io) server that lets an AI assistant answer questions like *"who has an exam next week?"* or *"any unread messages from the teachers?"*. It runs on your own computer and reuses the same Wilma client as the integration. It is read-only and does not need Home Assistant.
+
+Tools: `list_children`, `get_exams` (`when`: `this_week`, `next_week`, `next_7_days`, `all`, or explicit start/end dates; optional child), `get_messages` (child, limit, unread only, sender filter) and `get_message` (full text).
+
+```bash
+pip install -r tools/requirements-mcp.txt
+```
+
+Add it to your MCP client, for example Claude Code:
+
+```bash
+claude mcp add wilma \
+  -e WILMA_URL=https://yourschool.inschool.fi \
+  -e WILMA_USERNAME=your@email.com \
+  -e WILMA_PASSWORD=yourpassword \
+  -- python /path/to/wilma-ha/tools/wilma_mcp.py
+```
+
+or in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "wilma": {
+      "command": "python",
+      "args": ["/path/to/wilma-ha/tools/wilma_mcp.py"],
+      "env": {
+        "WILMA_URL": "https://yourschool.inschool.fi",
+        "WILMA_USERNAME": "your@email.com",
+        "WILMA_PASSWORD": "yourpassword"
+      }
+    }
+  }
+}
+```
+
+For several logins or schools, set `WILMA_ACCOUNTS` to a JSON list of `{"url", "username", "password"}` objects instead. The password sits in your MCP client's config, so protect that file.

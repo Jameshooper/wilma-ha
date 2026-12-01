@@ -168,10 +168,13 @@ class WilmaClient:
 
         return messages
 
-    def fetch_message_body(self, child_id: str, message_id: str) -> str:
+    def fetch_message_body(
+        self, child_id: str, message_id: str, max_len: int | None = _BODY_PREVIEW_LEN
+    ) -> str:
         """
         Fetch the plain-text body of a single message, truncated to
-        _BODY_PREVIEW_LEN characters. Body lives in <div class="ckeditor">.
+        max_len characters (default _BODY_PREVIEW_LEN; None = no limit).
+        Body lives in <div class="ckeditor">.
         """
         r = self.session.get(f"{self.base_url}/!{child_id}/messages/{message_id}")
         r.raise_for_status()
@@ -183,8 +186,8 @@ class WilmaClient:
         text = body_div.get_text("\n", strip=True)
         text = text.replace("\\n", "\n")
         text = "\n".join(line for line in text.splitlines() if line.strip())
-        if len(text) > _BODY_PREVIEW_LEN:
-            text = text[:_BODY_PREVIEW_LEN] + "…"
+        if max_len is not None and len(text) > max_len:
+            text = text[:max_len] + "…"
         return text
 
     # ── Exams ─────────────────────────────────────────────────────────────────
