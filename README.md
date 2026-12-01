@@ -150,3 +150,14 @@ or in `claude_desktop_config.json`:
   }
 }
 ```
+
+## Contributing: secret scanning
+
+This repo is public, so commits are scanned for secrets with [gitleaks](https://github.com/gitleaks/gitleaks). Enable the local hook once per clone:
+
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+Commits containing a secret (including a real `"password"` value in JSON) are blocked. CI runs the same scan on every push and pull request as a backstop, since local hooks can be skipped.
