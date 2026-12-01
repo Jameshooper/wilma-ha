@@ -115,14 +115,27 @@ Tools: `list_children`, `get_exams` (`when`: `this_week`, `next_week`, `next_7_d
 pip install -r tools/requirements-mcp.txt
 ```
 
-Add it to your MCP client, for example Claude Code:
+### Credentials
+
+Keep your Wilma login in a file **outside the repo** (this repo is public):
 
 ```bash
-claude mcp add wilma \
-  -e WILMA_URL=https://yourschool.inschool.fi \
-  -e WILMA_USERNAME=your@email.com \
-  -e WILMA_PASSWORD=yourpassword \
-  -- python /path/to/wilma-ha/tools/wilma_mcp.py
+mkdir -p ~/.config/wilma-mcp
+cp tools/accounts.example.json ~/.config/wilma-mcp/accounts.json
+chmod 600 ~/.config/wilma-mcp/accounts.json
+# now edit it: url, username, password. Add more objects for more logins or schools.
+```
+
+Safeguards:
+- `.gitignore` blocks `accounts.json`, `*accounts*.json` (except `*.example.json`), `credentials*.json`, `passwords*` and `*.secret*`.
+- The server refuses to start if the file is readable by other users, or if it is inside the repo and not git-ignored.
+- Set `WILMA_CONFIG` to use a different path. The env vars `WILMA_URL`, `WILMA_USERNAME`, `WILMA_PASSWORD` (or a `WILMA_ACCOUNTS` JSON list) also work and take precedence, but then the password sits in your MCP client config.
+- Never put a real password in `accounts.example.json`; it is committed.
+
+### Register the server
+
+```bash
+claude mcp add wilma -- python /path/to/wilma-ha/tools/wilma_mcp.py
 ```
 
 or in `claude_desktop_config.json`:
@@ -132,15 +145,8 @@ or in `claude_desktop_config.json`:
   "mcpServers": {
     "wilma": {
       "command": "python",
-      "args": ["/path/to/wilma-ha/tools/wilma_mcp.py"],
-      "env": {
-        "WILMA_URL": "https://yourschool.inschool.fi",
-        "WILMA_USERNAME": "your@email.com",
-        "WILMA_PASSWORD": "yourpassword"
-      }
+      "args": ["/path/to/wilma-ha/tools/wilma_mcp.py"]
     }
   }
 }
 ```
-
-For several logins or schools, set `WILMA_ACCOUNTS` to a JSON list of `{"url", "username", "password"}` objects instead. The password sits in your MCP client's config, so protect that file.

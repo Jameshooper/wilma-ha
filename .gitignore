@@ -21,3 +21,14 @@ wilma_ha_plan.md
 # OS
 .DS_Store
 Thumbs.db
+
+# Wilma credentials: never commit (this repo is public).
+# Real files must be named anything EXCEPT *.example.json
+accounts.json
+*accounts*.json
+!*accounts*.example.json
+wilma-mcp/
+*.secret
+*.secret.json
+credentials*.json
+passwords*

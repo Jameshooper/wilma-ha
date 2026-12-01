@@ -9,7 +9,13 @@ Assistant integration uses, so there is one implementation of the Wilma
 parsing. The file is loaded by path because importing it as a package would
 run the integration's __init__.py, which needs Home Assistant.
 
-Configuration (environment variables)
+Configuration
+    Preferred: a credentials file (never commit it, the repo is public).
+        Default location: ~/.config/wilma-mcp/accounts.json (override: WILMA_CONFIG)
+        Format: see tools/accounts.example.json. It must be readable only by you
+        (chmod 600). If it lives inside this repo it must be git-ignored,
+        otherwise the server refuses to start.
+    Or environment variables.
     Single account:
         WILMA_URL        https://yourschool.inschool.fi
         WILMA_USERNAME   your login email
@@ -27,6 +33,8 @@ import fnmatch
 import importlib.util
 import json
 import os
+import stat
+import subprocess
 import sys
 import threading
 import time
@@ -92,25 +100,70 @@ class Account:
         return self._children
 
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG = Path.home() / ".config" / "wilma-mcp" / "accounts.json"
+
+
+def _check_config_file_safe(path: Path) -> None:
+    """Refuse credentials files that could leak: group/world readable, or
+    inside this (public) repo without being git-ignored."""
+    if os.name == "posix" and path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise SystemExit(
+            f"{path} is readable by other users. Run: chmod 600 {path}"
+        )
+    real = path.resolve()
+    if REPO_ROOT in real.parents:
+        try:
+            ignored = subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "check-ignore", "-q", str(real)],
+                capture_output=True,
+            ).returncode == 0
+        except OSError:
+            ignored = False
+        if not ignored:
+            raise SystemExit(
+                f"{path} is inside the repo and not git-ignored, so it could be "
+                "committed. Move it outside the repo (e.g. "
+                f"{DEFAULT_CONFIG}) or add it to .gitignore."
+            )
+
+
+def _accounts_from_items(items, source: str) -> list[Account]:
+    try:
+        return [Account(i["url"], i["username"], i["password"]) for i in items]
+    except (KeyError, TypeError) as err:
+        raise SystemExit(
+            f'{source} must be a JSON list of {{"url", "username", "password"}}: {err}'
+        )
+
+
 def _load_accounts() -> list[Account]:
     raw = os.environ.get("WILMA_ACCOUNTS", "").strip()
     if raw:
         try:
-            items = json.loads(raw)
-            return [Account(i["url"], i["username"], i["password"]) for i in items]
-        except (ValueError, KeyError, TypeError) as err:
-            raise SystemExit(
-                'WILMA_ACCOUNTS must be a JSON list of {"url", "username", "password"}: '
-                f"{err}"
-            )
+            return _accounts_from_items(json.loads(raw), "WILMA_ACCOUNTS")
+        except ValueError as err:
+            raise SystemExit(f"WILMA_ACCOUNTS is not valid JSON: {err}")
+
     url = os.environ.get("WILMA_URL")
     user = os.environ.get("WILMA_USERNAME")
     password = os.environ.get("WILMA_PASSWORD")
-    if not (url and user and password):
-        raise SystemExit(
-            "Set WILMA_URL, WILMA_USERNAME and WILMA_PASSWORD (or WILMA_ACCOUNTS)."
-        )
-    return [Account(url, user, password)]
+    if url and user and password:
+        return [Account(url, user, password)]
+
+    path = Path(os.environ.get("WILMA_CONFIG", DEFAULT_CONFIG)).expanduser()
+    if path.is_file():
+        _check_config_file_safe(path)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as err:
+            raise SystemExit(f"{path} is not valid JSON: {err}")
+        return _accounts_from_items(data, str(path))
+
+    raise SystemExit(
+        f"No Wilma credentials found. Create {path} (see tools/accounts.example.json) "
+        "or set WILMA_URL, WILMA_USERNAME and WILMA_PASSWORD."
+    )
 
 
 _accounts: list[Account] | None = None
